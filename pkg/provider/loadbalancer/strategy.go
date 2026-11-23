@@ -44,6 +44,10 @@ const StrategyNone = "None"
 // ccm.nutanix.com/load-balancer-strategy to this value.
 const StrategyAutoIPAMMetalLB = "AutoIPAMMetalLB"
 
+// StrategyAutoIPAMMetalLBFIP wraps AutoIPAMMetalLB and optionally allocates a
+// Prism Floating IP when a Service sets ccm.nutanix.com/floating-ip=true.
+const StrategyAutoIPAMMetalLBFIP = "AutoIPAMMetalLBFIP"
+
 // Dependencies are the clients AutoIPAMMetalLB needs. They are injected after
 // the cloud provider is initialized, because the Kubernetes clients do not
 // exist when the resolver is built.
@@ -89,11 +93,14 @@ type Resolver struct {
 // given load balancer config. An empty default strategy falls back to
 // StrategyNone. It errors if the default is not a registered strategy.
 // AutoIPAMMetalLB receives its subnet and MetalLB namespace from lb.
+// AutoIPAMMetalLBFIP wraps that base strategy and uses lb.AutoIPAMMetalLBFIP.
 func NewResolver(lb config.LoadBalancer) (*Resolver, error) {
 	auto := &AutoIPAMMetalLB{config: lb.AutoIPAMMetalLB}
+	autoFIP := &AutoIPAMMetalLBFIP{base: auto, config: lb.AutoIPAMMetalLBFIP}
 	registry := map[string]Strategy{
-		StrategyNone:            None{},
-		StrategyAutoIPAMMetalLB: auto,
+		StrategyNone:               None{},
+		StrategyAutoIPAMMetalLB:    auto,
+		StrategyAutoIPAMMetalLBFIP: autoFIP,
 	}
 
 	defaultStrategy := lb.DefaultStrategy
@@ -104,10 +111,15 @@ func NewResolver(lb config.LoadBalancer) (*Resolver, error) {
 		return nil, fmt.Errorf("unknown default load balancer strategy %q (registered: %v)", defaultStrategy, registeredNames(registry))
 	}
 
-	return &Resolver{registry: registry, defaultStrategy: defaultStrategy, autoIPAM: auto}, nil
+	return &Resolver{
+		registry:        registry,
+		defaultStrategy: defaultStrategy,
+		autoIPAM:        auto,
+	}, nil
 }
 
-// SetDependencies injects the Prism and Kubernetes clients used by AutoIPAMMetalLB.
+// SetDependencies injects the Prism and Kubernetes clients used by AutoIPAMMetalLB
+// and AutoIPAMMetalLBFIP (which share the base strategy clients).
 func (r *Resolver) SetDependencies(deps Dependencies) {
 	if r == nil || r.autoIPAM == nil {
 		return
@@ -119,15 +131,26 @@ func (r *Resolver) SetDependencies(deps Dependencies) {
 func (r *Resolver) DefaultStrategy() string { return r.defaultStrategy }
 
 // ForRelease returns the strategy that owns cleanup for service. A Service that
-// still has an AutoIPAMMetalLB reservation uses that strategy even when the
-// selected strategy is None. Otherwise GetLoadBalancer would report
-// exists=false, the Service controller would skip delete, and it would remove
-// the cleanup finalizer while the address is still reserved.
+// still has Floating IP or AutoIPAMMetalLB reservation annotations uses the
+// strategy that can tear those resources down, even when the selected strategy
+// is None. Otherwise GetLoadBalancer would report exists=false, the Service
+// controller would skip delete, and it would remove the cleanup finalizer while
+// the address or Floating IP is still held.
 func (r *Resolver) ForRelease(service *v1.Service) (Strategy, error) {
 	if r == nil {
 		return nil, fmt.Errorf("load balancer resolver is not initialized")
 	}
+	if serviceHoldsFloatingIP(service) {
+		if strategy, ok := r.registry[StrategyAutoIPAMMetalLBFIP]; ok {
+			return strategy, nil
+		}
+	}
 	if serviceHoldsAutoIPAMReservation(service) {
+		if releaseUsesAutoIPAMMetalLBFIP(r, service) {
+			if strategy, ok := r.registry[StrategyAutoIPAMMetalLBFIP]; ok {
+				return strategy, nil
+			}
+		}
 		if strategy, ok := r.registry[StrategyAutoIPAMMetalLB]; ok {
 			return strategy, nil
 		}
@@ -138,6 +161,19 @@ func (r *Resolver) ForRelease(service *v1.Service) (Strategy, error) {
 func serviceHoldsAutoIPAMReservation(service *v1.Service) bool {
 	return serviceAnnotation(service, constants.LoadBalancerIPAnnotation) != "" ||
 		serviceAnnotation(service, constants.LoadBalancerReservationIDAnnotation) != ""
+}
+
+func serviceHoldsFloatingIP(service *v1.Service) bool {
+	return serviceAnnotation(service, constants.FloatingIPExtIDAnnotation) != "" ||
+		serviceAnnotation(service, constants.FloatingIPAddressAnnotation) != ""
+}
+
+func releaseUsesAutoIPAMMetalLBFIP(r *Resolver, service *v1.Service) bool {
+	if serviceAnnotation(service, constants.LoadBalancerStrategyAnnotation) == StrategyAutoIPAMMetalLBFIP {
+		return true
+	}
+	return serviceAnnotation(service, constants.LoadBalancerStrategyAnnotation) == "" &&
+		r != nil && r.defaultStrategy == StrategyAutoIPAMMetalLBFIP
 }
 
 // For returns the Strategy for the given Service. The Service override

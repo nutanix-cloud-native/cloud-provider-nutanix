@@ -57,6 +57,24 @@ type Prism interface {
 	// A reservation that is already gone returns nil. A wait timeout returns
 	// ErrIPTaskPending. A failed task returns ErrIPReservationTerminal.
 	UnreserveIP(ctx context.Context, subnetExtID, requestID, clientContext string) error
+	// AllocateFloatingIP creates (or adopts by name) a Floating IP on
+	// externalSubnetExtID. name is the adopt-on-retry key. Returns the Floating
+	// IP extID and allocated address.
+	AllocateFloatingIP(ctx context.Context, externalSubnetExtID, name string) (extID, address string, err error)
+	// AssociateFloatingIPToPrivateIP assigns PrivateIpAssociation{privateIP,
+	// vpcExtID} to the Floating IP identified by floatingIPExtID.
+	AssociateFloatingIPToPrivateIP(ctx context.Context, floatingIPExtID, privateIP, vpcExtID string) error
+	// DeassociateFloatingIP clears the association on floatingIPExtID. A
+	// Floating IP that is already gone returns nil.
+	DeassociateFloatingIP(ctx context.Context, floatingIPExtID string) error
+	// DeleteFloatingIP deletes floatingIPExtID. A Floating IP that is already
+	// gone returns nil.
+	DeleteFloatingIP(ctx context.Context, floatingIPExtID string) error
+	// GetFloatingIP returns the allocated address for floatingIPExtID.
+	GetFloatingIP(ctx context.Context, floatingIPExtID string) (address string, err error)
+	// GetSubnetVPC returns the VPC extID for subnetExtID. Overlay subnets that
+	// lack a VPC reference return an error.
+	GetSubnetVPC(ctx context.Context, subnetExtID string) (string, error)
 	GetVM(ctx context.Context, vmUUID string) (*vmmModels.Vm, error)
 	GetVMByBiosUUid(ctx context.Context, biosUUID string) (*vmmModels.Vm, error)
 	GetCluster(ctx context.Context, clusterUUID string) (*clusterModels.Cluster, error)

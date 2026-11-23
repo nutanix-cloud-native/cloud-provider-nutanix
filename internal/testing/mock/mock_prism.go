@@ -39,8 +39,14 @@ type MockPrism struct {
 	GetPrismCentralVersionOverride func(ctx context.Context) (string, error)
 	GetResourceGroupsOverride      func(ctx context.Context) ([]multidomainModels.ResourceGroup, error)
 	ListDomainManagersOverride     func(ctx context.Context) ([]prismModels.DomainManager, error)
-	ReserveIPOverride              func(ctx context.Context, subnetExtID, requestID, clientContext string) (string, error)
-	UnreserveIPOverride            func(ctx context.Context, subnetExtID, requestID, clientContext string) error
+	ReserveIPOverride                        func(ctx context.Context, subnetExtID, requestID, clientContext string) (string, error)
+	UnreserveIPOverride                      func(ctx context.Context, subnetExtID, requestID, clientContext string) error
+	AllocateFloatingIPOverride               func(ctx context.Context, externalSubnetExtID, name string) (extID, address string, err error)
+	AssociateFloatingIPToPrivateIPOverride   func(ctx context.Context, floatingIPExtID, privateIP, vpcExtID string) error
+	DeassociateFloatingIPOverride            func(ctx context.Context, floatingIPExtID string) error
+	DeleteFloatingIPOverride                 func(ctx context.Context, floatingIPExtID string) error
+	GetFloatingIPOverride                    func(ctx context.Context, floatingIPExtID string) (address string, err error)
+	GetSubnetVPCOverride                     func(ctx context.Context, subnetExtID string) (string, error)
 }
 
 func (mp *MockPrism) IsProjectScoped(ctx context.Context) bool {
@@ -180,4 +186,46 @@ func (mp *MockPrism) UnreserveIP(ctx context.Context, subnetExtID, requestID, cl
 		return mp.UnreserveIPOverride(ctx, subnetExtID, requestID, clientContext)
 	}
 	return fmt.Errorf("UnreserveIP not implemented")
+}
+
+func (mp *MockPrism) AllocateFloatingIP(ctx context.Context, externalSubnetExtID, name string) (string, string, error) {
+	if mp.AllocateFloatingIPOverride != nil {
+		return mp.AllocateFloatingIPOverride(ctx, externalSubnetExtID, name)
+	}
+	return "", "", fmt.Errorf("AllocateFloatingIP not implemented")
+}
+
+func (mp *MockPrism) AssociateFloatingIPToPrivateIP(ctx context.Context, floatingIPExtID, privateIP, vpcExtID string) error {
+	if mp.AssociateFloatingIPToPrivateIPOverride != nil {
+		return mp.AssociateFloatingIPToPrivateIPOverride(ctx, floatingIPExtID, privateIP, vpcExtID)
+	}
+	return fmt.Errorf("AssociateFloatingIPToPrivateIP not implemented")
+}
+
+func (mp *MockPrism) DeassociateFloatingIP(ctx context.Context, floatingIPExtID string) error {
+	if mp.DeassociateFloatingIPOverride != nil {
+		return mp.DeassociateFloatingIPOverride(ctx, floatingIPExtID)
+	}
+	return fmt.Errorf("DeassociateFloatingIP not implemented")
+}
+
+func (mp *MockPrism) DeleteFloatingIP(ctx context.Context, floatingIPExtID string) error {
+	if mp.DeleteFloatingIPOverride != nil {
+		return mp.DeleteFloatingIPOverride(ctx, floatingIPExtID)
+	}
+	return fmt.Errorf("DeleteFloatingIP not implemented")
+}
+
+func (mp *MockPrism) GetFloatingIP(ctx context.Context, floatingIPExtID string) (string, error) {
+	if mp.GetFloatingIPOverride != nil {
+		return mp.GetFloatingIPOverride(ctx, floatingIPExtID)
+	}
+	return "", fmt.Errorf("GetFloatingIP not implemented")
+}
+
+func (mp *MockPrism) GetSubnetVPC(ctx context.Context, subnetExtID string) (string, error) {
+	if mp.GetSubnetVPCOverride != nil {
+		return mp.GetSubnetVPCOverride(ctx, subnetExtID)
+	}
+	return "", fmt.Errorf("GetSubnetVPC not implemented")
 }

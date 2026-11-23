@@ -47,6 +47,10 @@ const (
 	loadBalancerReservationIDAnnotation = "ccm.nutanix.com/load-balancer-reservation-id"
 	loadBalancerSubnetAnnotation        = "ccm.nutanix.com/load-balancer-subnet"
 	metalLBRequestedIPsAnnotation       = "metallb.universe.tf/loadBalancerIPs"
+	floatingIPAnnotation                = "ccm.nutanix.com/floating-ip"
+	floatingIPAnnotationTrue            = "true"
+	floatingIPExtIDAnnotation           = "ccm.nutanix.com/floating-ip-ext-id"
+	floatingIPAddressAnnotation         = "ccm.nutanix.com/floating-ip-address"
 	loadBalancerPoolTypeLabel           = "pool-type"
 	loadBalancerPoolTypeAutoIPAM        = "auto-ipam-metallb"
 	loadBalancerPoolTypeStatic          = "static"
@@ -102,7 +106,7 @@ var _ = Describe("LoadBalancer AutoIPAMMetalLB lifecycle", Label("autoipam"), fu
 				installMetalLB(workload)
 				applyYAML(workload, l2AutoIPAMYAML, "apply AutoIPAM L2Advertisement")
 
-				svc := runLoadBalancerLifecycle(workload, func(service *corev1.Service, ingressIP string) {
+				svc := runLoadBalancerLifecycle(workload, loadBalancerLifecycleOptions{}, func(service *corev1.Service, ingressIP string) {
 					assertAutoIPAMService(workload, service, ingressIP, subnetExtID)
 				})
 
@@ -180,7 +184,7 @@ var _ = Describe("LoadBalancer None lifecycle", Label("lb-none"), func() {
 				applyYAML(workload, l2NoneYAML, "apply static L2Advertisement")
 				createStaticIPAddressPool(workload, staticIPs)
 
-				svc := runLoadBalancerLifecycle(workload, func(service *corev1.Service, ingressIP string) {
+				svc := runLoadBalancerLifecycle(workload, loadBalancerLifecycleOptions{}, func(service *corev1.Service, ingressIP string) {
 					Expect(staticIPs).To(ContainElement(ingressIP), "ingress IP should come from the static Prism pool")
 					assertNoneService(workload, service)
 				})
@@ -275,41 +279,62 @@ func createStaticIPAddressPool(workload framework.ClusterProxy, ips []string) {
 	Expect(err).NotTo(HaveOccurred(), "create static IPAddressPool")
 }
 
-func runLoadBalancerLifecycle(workload framework.ClusterProxy, assertAssigned func(*corev1.Service, string)) *corev1.Service {
-	By("Creating agnhost Deployment and LoadBalancer Service")
+type loadBalancerLifecycleOptions struct {
+	ServiceName      string
+	DeploymentName   string
+	Annotations      map[string]string
+	ConnectivityIP   func(service *corev1.Service, ingressIP string) string
+	SkipConnectivity bool
+	SkipDeployment   bool
+}
+
+func runLoadBalancerLifecycle(workload framework.ClusterProxy, opts loadBalancerLifecycleOptions, assertAssigned func(*corev1.Service, string)) *corev1.Service {
+	serviceName := opts.ServiceName
+	if serviceName == "" {
+		serviceName = "agnhost"
+	}
+	deploymentName := opts.DeploymentName
+	if deploymentName == "" {
+		deploymentName = "agnhost"
+	}
+
+	Byf("Creating agnhost Deployment and LoadBalancer Service %s/%s", lbTestNamespace, serviceName)
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: lbTestNamespace}}
 	err := workload.GetClient().Create(ctx, ns)
 	if err != nil && !apierrors.IsAlreadyExists(err) {
 		Expect(err).NotTo(HaveOccurred())
 	}
 
-	deploy := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "agnhost",
-			Namespace: lbTestNamespace,
-		},
-		Spec: appsv1.DeploymentSpec{
-			Replicas: ptr.To[int32](1),
-			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": lbTestAppLabel}},
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": lbTestAppLabel}},
-				Spec: corev1.PodSpec{
-					Containers: []corev1.Container{{
-						Name:  "agnhost",
-						Image: "registry.k8s.io/e2e-test-images/agnhost:2.47",
-						Args:  []string{"netexec", "--http-port=8080"},
-						Ports: []corev1.ContainerPort{{ContainerPort: 8080}},
-					}},
+	if !opts.SkipDeployment {
+		deploy := &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      deploymentName,
+				Namespace: lbTestNamespace,
+			},
+			Spec: appsv1.DeploymentSpec{
+				Replicas: ptr.To[int32](1),
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": lbTestAppLabel}},
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": lbTestAppLabel}},
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{
+							Name:  "agnhost",
+							Image: "registry.k8s.io/e2e-test-images/agnhost:2.47",
+							Args:  []string{"netexec", "--http-port=8080"},
+							Ports: []corev1.ContainerPort{{ContainerPort: 8080}},
+						}},
+					},
 				},
 			},
-		},
+		}
+		Expect(workload.GetClient().Create(ctx, deploy)).To(Succeed())
 	}
-	Expect(workload.GetClient().Create(ctx, deploy)).To(Succeed())
 
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "agnhost",
-			Namespace: lbTestNamespace,
+			Name:        serviceName,
+			Namespace:   lbTestNamespace,
+			Annotations: opts.Annotations,
 		},
 		Spec: corev1.ServiceSpec{
 			Type:     corev1.ServiceTypeLoadBalancer,
@@ -323,7 +348,7 @@ func runLoadBalancerLifecycle(workload framework.ClusterProxy, assertAssigned fu
 	}
 	Expect(workload.GetClient().Create(ctx, svc)).To(Succeed())
 
-	By("Waiting for LoadBalancer ingress IP")
+	Byf("Waiting for LoadBalancer ingress IP on %s/%s", lbTestNamespace, serviceName)
 	var ingressIP string
 	Eventually(func(g Gomega) {
 		current := &corev1.Service{}
@@ -335,7 +360,13 @@ func runLoadBalancerLifecycle(workload framework.ClusterProxy, assertAssigned fu
 	}, 10*time.Minute, 5*time.Second).Should(Succeed())
 
 	assertAssigned(svc, ingressIP)
-	assertConnectivity(workload, ingressIP)
+	if !opts.SkipConnectivity {
+		connectIP := ingressIP
+		if opts.ConnectivityIP != nil {
+			connectIP = opts.ConnectivityIP(svc, ingressIP)
+		}
+		assertConnectivity(workload, serviceName, connectIP)
+	}
 	return svc
 }
 
@@ -421,11 +452,15 @@ func dumpLoadBalancerCleanupDiagnostics(workload framework.ClusterProxy, key cli
 	return b.String()
 }
 
-func assertConnectivity(workload framework.ClusterProxy, ingressIP string) {
+func assertConnectivity(workload framework.ClusterProxy, namePrefix, ingressIP string) {
 	Byf("Checking in-cluster connectivity to http://%s", ingressIP)
+	jobName := "lb-wget"
+	if namePrefix != "" {
+		jobName = "lb-wget-" + namePrefix
+	}
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "lb-wget",
+			Name:      jobName,
 			Namespace: lbTestNamespace,
 		},
 		Spec: batchv1.JobSpec{

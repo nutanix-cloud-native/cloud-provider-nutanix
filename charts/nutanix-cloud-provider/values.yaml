@@ -49,6 +49,7 @@ loadBalancer:
   # autoIPAMMetalLB configures the AutoIPAMMetalLB strategy. None ignores these
   # fields. A Service opts in with
   # ccm.nutanix.com/load-balancer-strategy=AutoIPAMMetalLB.
+  # AutoIPAMMetalLBFIP reuses subnet and metalLBNamespace for the private VIP.
   autoIPAMMetalLB:
     # subnet is the Prism subnet extID CCM reserves Service addresses from.
     # Empty makes activation fail before any reservation or MetalLB pool is created.
@@ -56,6 +57,13 @@ loadBalancer:
     # metalLBNamespace is where CCM creates per-Service /32 IPAddressPools.
     # Empty defaults to metallb-system.
     metalLBNamespace: "metallb-system"
+  # autoIPAMMetalLBFIP configures Floating IP allocate+associate on top of
+  # AutoIPAMMetalLB. Selecting AutoIPAMMetalLBFIP is not enough; a Service must
+  # also set ccm.nutanix.com/floating-ip=true.
+  autoIPAMMetalLBFIP:
+    # externalSubnet is the Prism external subnet extID Floating IPs are
+    # allocated from. Required when a Service opts into Floating IP.
+    externalSubnet: ""
 
 topologyDiscovery:
   # Define how Topology will be discovered

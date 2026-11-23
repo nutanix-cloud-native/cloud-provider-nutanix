@@ -44,6 +44,7 @@ import (
 	"github.com/nutanix-cloud-native/cloud-provider-nutanix/pkg/provider/interfaces"
 	clusterModels "github.com/nutanix/ntnx-api-golang-clients/clustermgmt-go-client/v4/models/clustermgmt/v4/config"
 	multidomainModels "github.com/nutanix/ntnx-api-golang-clients/multidomain-go-client/v4/models/multidomain/v4/config"
+	commonConfig "github.com/nutanix/ntnx-api-golang-clients/networking-go-client/v4/models/common/v1/config"
 	subnetModels "github.com/nutanix/ntnx-api-golang-clients/networking-go-client/v4/models/networking/v4/config"
 	networkingprism "github.com/nutanix/ntnx-api-golang-clients/networking-go-client/v4/models/prism/v4/config"
 	prismModels "github.com/nutanix/ntnx-api-golang-clients/prism-go-client/v4/models/prism/v4/config"
@@ -438,6 +439,180 @@ func (client *nutanixClient) UnreserveIP(ctx context.Context, subnetExtID, reque
 		return err
 	}
 	return nil
+}
+
+// AllocateFloatingIP creates a Floating IP named name on externalSubnetExtID, or
+// adopts an existing Floating IP with that name on retry.
+func (client *nutanixClient) AllocateFloatingIP(ctx context.Context, externalSubnetExtID, name string) (string, string, error) {
+	if externalSubnetExtID == "" {
+		return "", "", fmt.Errorf("external subnet extID is required")
+	}
+	if name == "" {
+		return "", "", fmt.Errorf("floating IP name is required")
+	}
+	if client.convergedClient == nil || client.convergedClient.FloatingIps == nil {
+		return "", "", fmt.Errorf("prism floating IP client is not initialized")
+	}
+
+	if existing, err := client.findFloatingIPByName(ctx, name); err != nil {
+		return "", "", err
+	} else if existing != nil {
+		address := floatingIPAddress(existing)
+		if existing.ExtId == nil || *existing.ExtId == "" || address == "" {
+			return "", "", fmt.Errorf("adopted floating IP %q is missing extID or address", name)
+		}
+		return *existing.ExtId, address, nil
+	}
+
+	body := subnetModels.NewFloatingIp()
+	body.Name = strPtr(name)
+	body.ExternalSubnetReference = strPtr(externalSubnetExtID)
+	created, err := client.convergedClient.FloatingIps.Create(ctx, body)
+	if err != nil {
+		if existing, findErr := client.findFloatingIPByName(ctx, name); findErr == nil && existing != nil {
+			address := floatingIPAddress(existing)
+			if existing.ExtId == nil || *existing.ExtId == "" || address == "" {
+				return "", "", fmt.Errorf("adopted floating IP %q is missing extID or address after create conflict: %w", name, err)
+			}
+			return *existing.ExtId, address, nil
+		}
+		return "", "", fmt.Errorf("create floating IP %q on subnet %s: %w", name, externalSubnetExtID, err)
+	}
+	address := floatingIPAddress(created)
+	if created == nil || created.ExtId == nil || *created.ExtId == "" || address == "" {
+		return "", "", fmt.Errorf("create floating IP %q returned empty extID or address", name)
+	}
+	return *created.ExtId, address, nil
+}
+
+// AssociateFloatingIPToPrivateIP assigns a PrivateIpAssociation to floatingIPExtID.
+func (client *nutanixClient) AssociateFloatingIPToPrivateIP(ctx context.Context, floatingIPExtID, privateIP, vpcExtID string) error {
+	if floatingIPExtID == "" {
+		return fmt.Errorf("floating IP extID is required")
+	}
+	if privateIP == "" {
+		return fmt.Errorf("private IP is required")
+	}
+	if vpcExtID == "" {
+		return fmt.Errorf("VPC extID is required")
+	}
+	if client.convergedClient == nil || client.convergedClient.FloatingIps == nil {
+		return fmt.Errorf("prism floating IP client is not initialized")
+	}
+
+	ipv4 := commonConfig.NewIPv4Address()
+	ipv4.Value = strPtr(privateIP)
+	ipv4.PrefixLength = nil
+	ipAddr := commonConfig.NewIPAddress()
+	ipAddr.Ipv4 = ipv4
+
+	association := subnetModels.NewPrivateIpAssociation()
+	association.PrivateIp = ipAddr
+	association.VpcReference = strPtr(vpcExtID)
+
+	if _, err := client.convergedClient.FloatingIps.AssignFloatingIp(ctx, floatingIPExtID, *association); err != nil {
+		return fmt.Errorf("associate floating IP %s to private IP %s: %w", floatingIPExtID, privateIP, err)
+	}
+	return nil
+}
+
+// DeassociateFloatingIP clears the association on floatingIPExtID.
+func (client *nutanixClient) DeassociateFloatingIP(ctx context.Context, floatingIPExtID string) error {
+	if floatingIPExtID == "" {
+		return fmt.Errorf("floating IP extID is required")
+	}
+	if client.convergedClient == nil || client.convergedClient.FloatingIps == nil {
+		return fmt.Errorf("prism floating IP client is not initialized")
+	}
+	if _, err := client.convergedClient.FloatingIps.DeassignFloatingIp(ctx, floatingIPExtID); err != nil {
+		if isReservationGone(err) {
+			return nil
+		}
+		return fmt.Errorf("deassociate floating IP %s: %w", floatingIPExtID, err)
+	}
+	return nil
+}
+
+// DeleteFloatingIP deletes floatingIPExtID.
+func (client *nutanixClient) DeleteFloatingIP(ctx context.Context, floatingIPExtID string) error {
+	if floatingIPExtID == "" {
+		return fmt.Errorf("floating IP extID is required")
+	}
+	if client.convergedClient == nil || client.convergedClient.FloatingIps == nil {
+		return fmt.Errorf("prism floating IP client is not initialized")
+	}
+	if err := client.convergedClient.FloatingIps.Delete(ctx, floatingIPExtID); err != nil {
+		if isReservationGone(err) {
+			return nil
+		}
+		return fmt.Errorf("delete floating IP %s: %w", floatingIPExtID, err)
+	}
+	return nil
+}
+
+// GetFloatingIP returns the allocated address for floatingIPExtID.
+func (client *nutanixClient) GetFloatingIP(ctx context.Context, floatingIPExtID string) (string, error) {
+	if floatingIPExtID == "" {
+		return "", fmt.Errorf("floating IP extID is required")
+	}
+	if client.convergedClient == nil || client.convergedClient.FloatingIps == nil {
+		return "", fmt.Errorf("prism floating IP client is not initialized")
+	}
+	fip, err := client.convergedClient.FloatingIps.Get(ctx, floatingIPExtID)
+	if err != nil {
+		return "", fmt.Errorf("get floating IP %s: %w", floatingIPExtID, err)
+	}
+	address := floatingIPAddress(fip)
+	if address == "" {
+		return "", fmt.Errorf("floating IP %s has no allocated address", floatingIPExtID)
+	}
+	return address, nil
+}
+
+// GetSubnetVPC returns the VPC extID attached to subnetExtID.
+func (client *nutanixClient) GetSubnetVPC(ctx context.Context, subnetExtID string) (string, error) {
+	if err := client.requireSubnetExtID(subnetExtID); err != nil {
+		return "", err
+	}
+	if client.convergedClient == nil || client.convergedClient.Subnets == nil {
+		return "", fmt.Errorf("prism subnet client is not initialized")
+	}
+	subnet, err := client.convergedClient.Subnets.Get(ctx, subnetExtID)
+	if err != nil {
+		return "", fmt.Errorf("get subnet %s: %w", subnetExtID, err)
+	}
+	if subnet == nil || subnet.VpcReference == nil || *subnet.VpcReference == "" {
+		return "", fmt.Errorf("subnet %s has no VPC reference", subnetExtID)
+	}
+	return *subnet.VpcReference, nil
+}
+
+func (client *nutanixClient) findFloatingIPByName(ctx context.Context, name string) (*subnetModels.FloatingIp, error) {
+	fips, err := client.convergedClient.FloatingIps.List(ctx, converged.WithFilter(fmt.Sprintf("name eq '%s'", name)))
+	if err != nil {
+		return nil, fmt.Errorf("list floating IP named %q: %w", name, err)
+	}
+	switch len(fips) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &fips[0], nil
+	default:
+		return nil, fmt.Errorf("found %d floating IPs named %q, expected at most one", len(fips), name)
+	}
+}
+
+func floatingIPAddress(fip *subnetModels.FloatingIp) string {
+	if fip == nil {
+		return ""
+	}
+	if fip.FloatingIpValue != nil && *fip.FloatingIpValue != "" {
+		return *fip.FloatingIpValue
+	}
+	if fip.FloatingIp != nil && fip.FloatingIp.Ipv4 != nil && fip.FloatingIp.Ipv4.Value != nil {
+		return *fip.FloatingIp.Ipv4.Value
+	}
+	return ""
 }
 
 // isReservationGone reports whether err means the reservation was already

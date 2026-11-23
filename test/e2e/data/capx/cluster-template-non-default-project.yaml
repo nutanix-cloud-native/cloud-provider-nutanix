@@ -62,6 +62,9 @@ data:
             "autoIPAMMetalLB": {
               "subnet": "${NUTANIX_SUBNET_EXTID=}",
               "metalLBNamespace": "metallb-system"
+            },
+            "autoIPAMMetalLBFIP": {
+              "externalSubnet": "${NUTANIX_EXTERNAL_SUBNET_EXTID=}"
             }
           },
           "topologyDiscovery": {

@@ -6,7 +6,7 @@ toolchain go1.26.5
 
 require (
 	github.com/google/uuid v1.6.0
-	github.com/nutanix-cloud-native/prism-go-client v0.8.2
+	github.com/nutanix-cloud-native/prism-go-client v0.8.4-0.20261109160340-348341885ccb
 	github.com/onsi/ginkgo/v2 v2.28.0
 	github.com/onsi/gomega v1.39.1
 	go4.org/netipx v0.0.0-20231129151722-fdeea329fbba

@@ -76,8 +76,9 @@ The following table lists the configurable parameters of the Nutanix Cloud Provi
 | `enableCustomLabeling`              | Add some additional custom Nutanix labels to nodes               | `false`                                                          |
 | `loadBalancer.enabled`              | Run the Service (LoadBalancer) controller; false disables it at runtime | `true`                                                     |
 | `loadBalancer.defaultStrategy`      | Default LoadBalancer strategy for Services without the override annotation | `None` (do-nothing / legacy MetalLB)                     |
-| `loadBalancer.autoIPAMMetalLB.subnet` | Prism subnet extID used when a Service selects AutoIPAMMetalLB | `` |
+| `loadBalancer.autoIPAMMetalLB.subnet` | Prism subnet extID used when a Service selects AutoIPAMMetalLB (also required for AutoIPAMMetalLBFIP private VIP + VPC lookup) | `` |
 | `loadBalancer.autoIPAMMetalLB.metalLBNamespace` | Namespace of the per-Service MetalLB IPAddressPool | `metallb-system` |
+| `loadBalancer.autoIPAMMetalLBFIP.externalSubnet` | Prism external subnet extID for Floating IPs when a Service selects AutoIPAMMetalLBFIP and sets `ccm.nutanix.com/floating-ip=true` | `` |
 | `topologyDiscovery.type`            | Define how Topology will be discovered (Prism or Categories)     | `Prism`                                                          |
 | `topologyCategories.region`         | Category name used to assign region topology                     | `region`                                                         |
 | `topologyCategories.zone`           | Category name used to assign zone topology                       | `zone`                                                           |

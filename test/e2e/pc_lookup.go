@@ -103,7 +103,8 @@ func resolveSubnetExtID(ctx context.Context, name string) (string, error) {
 }
 
 // reserveIPs reserves count addresses on subnetExtID under clientContext and returns the IPv4s.
-// It waits for the Prism task, then lists reserved IPs for that context so multi-IP reserves work.
+// IPs are reserved one at a time so each reserved IP carries the clientContext, which the
+// multi-IP reserve API does not populate on the resulting ReservedIp objects.
 func reserveIPs(ctx context.Context, subnetExtID, requestID, clientContext string, count int64) ([]string, error) {
 	if subnetExtID == "" {
 		return nil, fmt.Errorf("subnet extID is required")
@@ -119,30 +120,35 @@ func reserveIPs(ctx context.Context, subnetExtID, requestID, clientContext strin
 		return nil, err
 	}
 
-	spec := subnetModels.NewIpReserveSpec()
-	reserveType := subnetModels.RESERVETYPE_IP_ADDRESS_COUNT
-	spec.ReserveType = &reserveType
-	spec.Count = &count
-	spec.ClientContext = ptr.To(clientContext)
+	ips := make([]string, 0, count)
+	for i := int64(0); i < count; i++ {
+		spec := subnetModels.NewIpReserveSpec()
+		reserveType := subnetModels.RESERVETYPE_IP_ADDRESS_COUNT
+		one := int64(1)
+		spec.ReserveType = &reserveType
+		spec.Count = &one
+		spec.ClientContext = ptr.To(clientContext)
 
-	taskRef, err := client.Subnets.ReserveIpsBySubnetId(convergedV4.WithRequestID(ctx, requestID), subnetExtID, spec)
-	if err != nil {
-		return nil, fmt.Errorf("reserve %d IP(s) on subnet %s: %w", count, subnetExtID, err)
-	}
-	taskID, err := taskExtID(taskRef)
-	if err != nil {
-		return nil, fmt.Errorf("reserve IP on subnet %s: %w", subnetExtID, err)
-	}
-	if err := waitIPTask(ctx, client, taskID); err != nil {
-		return nil, err
-	}
+		taskRef, err := client.Subnets.ReserveIpsBySubnetId(convergedV4.WithRequestID(ctx, requestID+fmt.Sprintf("-%d", i)), subnetExtID, spec)
+		if err != nil {
+			return nil, fmt.Errorf("reserve IP #%d on subnet %s: %w", i, subnetExtID, err)
+		}
+		taskID, err := taskExtID(taskRef)
+		if err != nil {
+			return nil, fmt.Errorf("reserve IP #%d on subnet %s: %w", i, subnetExtID, err)
+		}
+		if err := waitIPTask(ctx, client, taskID); err != nil {
+			return nil, fmt.Errorf("reserve IP #%d on subnet %s: %w", i, subnetExtID, err)
+		}
 
-	ips, err := reservedIPsByContext(ctx, subnetExtID, clientContext)
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(ips)) < count {
-		return nil, fmt.Errorf("reserved %d IP(s) for context %q, want at least %d", len(ips), clientContext, count)
+		byContext, err := reservedIPsByContext(ctx, subnetExtID, clientContext)
+		if err != nil {
+			return nil, fmt.Errorf("list reserved IPs after reserve #%d: %w", i, err)
+		}
+		if len(byContext) < 1 {
+			return nil, fmt.Errorf("reserved IP #%d not found under context %q", i, clientContext)
+		}
+		ips = append(ips, byContext[len(byContext)-1])
 	}
 	return ips, nil
 }
@@ -321,4 +327,76 @@ func isNotFoundErr(err error) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "not found")
+}
+
+// getFloatingIP returns the allocated address for floatingIPExtID.
+func getFloatingIP(ctx context.Context, floatingIPExtID string) (string, error) {
+	if floatingIPExtID == "" {
+		return "", fmt.Errorf("floating IP extID is required")
+	}
+	client, err := pcConvergedClient()
+	if err != nil {
+		return "", err
+	}
+	if client.FloatingIps == nil {
+		return "", fmt.Errorf("prism floating IP client is not initialized")
+	}
+	fip, err := client.FloatingIps.Get(ctx, floatingIPExtID)
+	if err != nil {
+		return "", fmt.Errorf("get floating IP %s: %w", floatingIPExtID, err)
+	}
+	address := floatingIPAddress(fip)
+	if address == "" {
+		return "", fmt.Errorf("floating IP %s has no allocated address", floatingIPExtID)
+	}
+	return address, nil
+}
+
+// floatingIPExists reports whether floatingIPExtID is still present in Prism.
+func floatingIPExists(ctx context.Context, floatingIPExtID string) (bool, error) {
+	if floatingIPExtID == "" {
+		return false, nil
+	}
+	_, err := getFloatingIP(ctx, floatingIPExtID)
+	if err == nil {
+		return true, nil
+	}
+	if isNotFoundErr(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+// deleteFloatingIP deassociates and deletes floatingIPExtID. Already-gone is nil.
+func deleteFloatingIP(ctx context.Context, floatingIPExtID string) error {
+	if floatingIPExtID == "" {
+		return nil
+	}
+	client, err := pcConvergedClient()
+	if err != nil {
+		return err
+	}
+	if client.FloatingIps == nil {
+		return fmt.Errorf("prism floating IP client is not initialized")
+	}
+	if _, err := client.FloatingIps.DeassignFloatingIp(ctx, floatingIPExtID); err != nil && !isNotFoundErr(err) {
+		return fmt.Errorf("deassociate floating IP %s: %w", floatingIPExtID, err)
+	}
+	if err := client.FloatingIps.Delete(ctx, floatingIPExtID); err != nil && !isNotFoundErr(err) {
+		return fmt.Errorf("delete floating IP %s: %w", floatingIPExtID, err)
+	}
+	return nil
+}
+
+func floatingIPAddress(fip *subnetModels.FloatingIp) string {
+	if fip == nil {
+		return ""
+	}
+	if fip.FloatingIpValue != nil && *fip.FloatingIpValue != "" {
+		return *fip.FloatingIpValue
+	}
+	if fip.FloatingIp != nil && fip.FloatingIp.Ipv4 != nil && fip.FloatingIp.Ipv4.Value != nil {
+		return *fip.FloatingIp.Ipv4.Value
+	}
+	return ""
 }

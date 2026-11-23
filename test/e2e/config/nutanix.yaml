@@ -99,6 +99,8 @@ variables:
   # Empty defaults keep non-LB specs working after the CAPX templates gained a
   # loadBalancer block. LB specs override these via ClusterctlVariables.
   NUTANIX_SUBNET_EXTID: ""
+  NUTANIX_EXTERNAL_SUBNET_NAME: ""
+  NUTANIX_EXTERNAL_SUBNET_EXTID: ""
   NUTANIX_LOADBALANCER_STRATEGY: "None"
   EXP_CLUSTER_RESOURCE_SET: "true"
   CCM_REPO: "ghcr.io/nutanix-cloud-native/cloud-provider-nutanix/controller"

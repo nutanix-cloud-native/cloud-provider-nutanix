@@ -41,7 +41,10 @@ type LoadBalancer struct {
 	// behaviour where MetalLB owns allocation and advertisement.
 	DefaultStrategy string `json:"defaultStrategy,omitempty"`
 	// AutoIPAMMetalLB configures the AutoIPAMMetalLB strategy. None does not use it.
+	// AutoIPAMMetalLBFIP reuses Subnet and MetalLBNamespace for the private VIP.
 	AutoIPAMMetalLB AutoIPAMMetalLB `json:"autoIPAMMetalLB,omitempty"`
+	// AutoIPAMMetalLBFIP configures the Floating IP layer on top of AutoIPAMMetalLB.
+	AutoIPAMMetalLBFIP AutoIPAMMetalLBFIP `json:"autoIPAMMetalLBFIP,omitempty"`
 }
 
 // AutoIPAMMetalLB configures reservation of one Prism address per Service and
@@ -53,6 +56,15 @@ type AutoIPAMMetalLB struct {
 	// MetalLBNamespace is the namespace of the per-Service IPAddressPool.
 	// Empty defaults to metallb-system.
 	MetalLBNamespace string `json:"metalLBNamespace,omitempty"`
+}
+
+// AutoIPAMMetalLBFIP configures Floating IP allocate+associate for Services that
+// opt in with ccm.nutanix.com/floating-ip=true. Private VIP settings come from
+// LoadBalancer.AutoIPAMMetalLB.
+type AutoIPAMMetalLBFIP struct {
+	// ExternalSubnet is the Prism external subnet extID Floating IPs are
+	// allocated from. Required when a Service opts into Floating IP.
+	ExternalSubnet string `json:"externalSubnet,omitempty"`
 }
 
 type TopologyDiscovery struct {

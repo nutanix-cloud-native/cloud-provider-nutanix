@@ -29,6 +29,9 @@ data:
         "autoIPAMMetalLB": {
           "subnet": {{ dig "autoIPAMMetalLB" "subnet" "" .Values.loadBalancer | toJson }},
           "metalLBNamespace": {{ dig "autoIPAMMetalLB" "metalLBNamespace" "metallb-system" .Values.loadBalancer | toJson }}
+        },
+        "autoIPAMMetalLBFIP": {
+          "externalSubnet": {{ dig "autoIPAMMetalLBFIP" "externalSubnet" "" .Values.loadBalancer | toJson }}
         }
       },
 {{- with .Values.ignoredNodeIPs }}

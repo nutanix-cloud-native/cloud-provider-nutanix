@@ -46,7 +46,8 @@ const (
 
 	// LoadBalancerStrategyAnnotation is set on a Service to override the CCM
 	// default LoadBalancer strategy for that Service. The value must be a
-	// registered strategy name (e.g. "None", "AutoIPAMMetalLB").
+	// registered strategy name (e.g. "None", "AutoIPAMMetalLB",
+	// "AutoIPAMMetalLBFIP").
 	LoadBalancerStrategyAnnotation string = "ccm.nutanix.com/load-balancer-strategy"
 
 	// LoadBalancerReservationIDAnnotation is the NTNX-Request-Id used to reserve
@@ -58,6 +59,21 @@ const (
 	LoadBalancerSubnetAnnotation string = "ccm.nutanix.com/load-balancer-subnet"
 	// MetalLBRequestedIPsAnnotation asks MetalLB to announce exactly these addresses.
 	MetalLBRequestedIPsAnnotation string = "metallb.universe.tf/loadBalancerIPs"
+
+	// FloatingIPAnnotation opts a Service into Floating IP allocate+associate when
+	// the selected strategy is AutoIPAMMetalLBFIP. Value must be "true".
+	FloatingIPAnnotation string = "ccm.nutanix.com/floating-ip"
+	// FloatingIPAnnotationTrue is the only accepted opt-in value for FloatingIPAnnotation.
+	FloatingIPAnnotationTrue string = "true"
+	// FloatingIPExtIDAnnotation is the Prism Floating IP extID for this Service.
+	FloatingIPExtIDAnnotation string = "ccm.nutanix.com/floating-ip-ext-id"
+	// FloatingIPAddressAnnotation is the allocated Floating IP address.
+	FloatingIPAddressAnnotation string = "ccm.nutanix.com/floating-ip-address"
+
+	// ExternalDnsHostnameAnnotation is the hostname of the external DNS server.
+	ExternalDnsHostnameAnnotation string = "external-dns.alpha.kubernetes.io/hostname"
+	// ExternalDnsTargetAnnotation is the target of the external DNS server.
+	ExternalDnsTargetAnnotation string = "external-dns.alpha.kubernetes.io/target"
 
 	// LoadBalancerServiceUIDLabel identifies the Service that owns an IPAddressPool.
 	LoadBalancerServiceUIDLabel string = "ccm.nutanix.com/load-balancer-service-uid"
